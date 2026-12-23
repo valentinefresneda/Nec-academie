@@ -9,6 +9,7 @@ import {
   updatePassword,
 } from "firebase/auth";
 import { db, auth, secondaryAuth } from "./firebase";
+import { usePlanningData, PlanningFamille, PlanningEduc, GestionPlanning } from "./Planning.jsx";
 import * as XLSX from "xlsx";
 
 /* ---------------- Authentification & rôles ----------------
@@ -874,7 +875,7 @@ function ParametresFamille({ child, data, persist }) {
   );
 }
 
-function FamilleApp({ data, persist, childId, onLogout, onSwitchChild }) {
+function FamilleApp({ data, persist, planning, childId, onLogout, onSwitchChild }) {
   const [tab, setTab] = useState("accueil");
   const child = data.children.find((c) => c.id === childId);
   const group = data.groups.find((g) => g.id === child.groupId);
@@ -885,7 +886,7 @@ function FamilleApp({ data, persist, childId, onLogout, onSwitchChild }) {
   const evt = activeEvent(data.events);
 
   const tabs = [
-    { id: "accueil", label: "Accueil", icon: "🏠" }, { id: "profil", label: "Mon profil", icon: "" },
+    { id: "accueil", label: "Accueil", icon: "🏠" }, { id: "planning", label: "Mon planning", icon: "📅" }, { id: "profil", label: "Mon profil", icon: "" },
     { id: "maison", label: "Ma Maison", icon: "🐉" }, { id: "historique", label: "Historique", icon: "📜" },
     { id: "boutique", label: "Boutique", icon: "🛍️" }, { id: "badges", label: "Badges", icon: "🏅" },
     { id: "aide", label: "Aide", icon: "❓" }, { id: "parametres", label: "Paramètres", icon: "⚙️" },
@@ -895,6 +896,7 @@ function FamilleApp({ data, persist, childId, onLogout, onSwitchChild }) {
     <Shell title={`${child.prenom} ${child.nom}`} subtitle={`Groupe ${group?.name} · ${maison.name} · Saison ${data.season.number}`} tabs={tabs} active={tab} onTab={setTab} onLogout={onLogout} banner={<EventBanner event={evt} />}
       extraAction={onSwitchChild ? { label: "👨‍👩‍👧 Changer d'enfant", onClick: onSwitchChild } : undefined}>
       {tab === "accueil" && <AccueilFamille child={child} rank={rank} evolWeek={evolWeek} maison={maison} actualites={data.actualites} />}
+      {tab === "planning" && <PlanningFamille data={data} planning={planning} group={group} colors={COLORS} />}
       {tab === "profil" && <MonProfilFamille child={child} group={group} maison={maison} />}
       {tab === "maison" && <MaMaisonFamille child={child} maisons={data.maisons} seasonsArchive={data.seasonsArchive} />}
       {tab === "historique" && <HistoriqueFamille child={child} />}
@@ -2174,7 +2176,7 @@ function ParametresEduc({ data, persist, me, isAdminGeneral, role, rawProfile })
   );
 }
 
-function EducateurApp({ data, persist, role, rawProfile, me, onLogout }) {
+function EducateurApp({ data, persist, planning, persistPlanning, role, rawProfile, me, onLogout }) {
   const [tab, setTab] = useState("accueil");
   const [openGroup, setOpenGroup] = useState(null);
   const [editingRecord, setEditingRecord] = useState(null);
@@ -2184,7 +2186,7 @@ function EducateurApp({ data, persist, role, rawProfile, me, onLogout }) {
   const allowedGroupIds = isAdminGeneral ? null : (me?.groupIds || []);
 
   const tabs = [
-    { id: "accueil", label: "Accueil", icon: "🏠" }, { id: "groupes", label: "Mes groupes", icon: "👥" },
+    { id: "accueil", label: "Accueil", icon: "🏠" }, { id: "planning", label: isAdminGeneral ? "Planning" : "Ma semaine", icon: "📅" }, { id: "groupes", label: "Mes groupes", icon: "👥" },
     { id: "repertoire", label: "Répertoire", icon: "📇" }, { id: "classement", label: "Classement", icon: "🏆" },
     { id: "boutique", label: "Boutique", icon: "🛍️" }, { id: "evenements", label: "Événements", icon: "⚡" },
     ...(isAdminGeneral ? [
@@ -2211,6 +2213,9 @@ function EducateurApp({ data, persist, role, rawProfile, me, onLogout }) {
     <Shell title="Espace éducateur" subtitle={`${me ? `${me.prenom} · ${me.role}` : role} · NEC Académie · Saison ${data.season.number}`} tabs={tabs}
       active={tab} onTab={(t) => { setTab(t); if (t !== "groupes") resetSeanceView(); }} onLogout={onLogout} banner={<EventBanner event={evt} />}>
       {tab === "accueil" && <AccueilEduc data={data} onOpenGroup={handleOpenGroup} me={me} allowedGroupIds={allowedGroupIds} />}
+      {tab === "planning" && (isAdminGeneral
+        ? <GestionPlanning data={data} planning={planning} persistPlanning={persistPlanning} colors={COLORS} />
+        : <PlanningEduc data={data} planning={planning} staffMember={me} allowedGroupIds={allowedGroupIds || []} colors={COLORS} />)}
       {tab === "groupes" && !openGroup && !statsGroup && <MesGroupes data={data} onOpenGroup={setOpenGroup} onEdit={handleEdit} onStats={handleStats} allowedGroupIds={allowedGroupIds} />}
       {tab === "groupes" && statsGroup && <StatsGroup group={statsGroup} data={data} onBack={resetSeanceView} />}
       {tab === "groupes" && openGroup && !statsGroup && (
@@ -2235,6 +2240,7 @@ function EducateurApp({ data, persist, role, rawProfile, me, onLogout }) {
 export default function NecAcademieApp() {
   const { authUser, authLoading, profile, profileLoading, tokenReady } = useAuthProfile();
   const { data, loading, error, persist } = useAppData(tokenReady ? authUser : null);
+  const schedule = usePlanningData(tokenReady ? authUser : null, data);
   const [childId, setChildId] = useState(null);
 
   if (data) {
@@ -2293,6 +2299,10 @@ export default function NecAcademieApp() {
     return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.bg, color: COLORS.textDim }}>{fontStyle}Chargement de NEC Académie…</div>;
   }
 
+  if (schedule.loading) {
+    return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.bg, color: COLORS.textDim }}>{fontStyle}Chargement du planning…</div>;
+  }
+
   if (profileLoading) {
     return <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: COLORS.bg, color: COLORS.textDim }}>{fontStyle}Chargement de votre compte…</div>;
   }
@@ -2335,7 +2345,7 @@ export default function NecAcademieApp() {
     return (
       <div style={{ background: COLORS.bg }}>
         {fontStyle}
-        <FamilleApp data={data} persist={persist} childId={cid} onLogout={() => { signOut(auth); setChildId(null); }}
+        <FamilleApp data={data} persist={persist} planning={schedule.planning} childId={cid} onLogout={() => { signOut(auth); setChildId(null); }}
           onSwitchChild={myChildren.length > 1 ? () => setChildId(null) : undefined} />
       </div>
     );
@@ -2348,7 +2358,7 @@ export default function NecAcademieApp() {
   return (
     <div style={{ background: COLORS.bg }}>
       {fontStyle}
-      <EducateurApp data={data} persist={persist} role={profile.role} rawProfile={profile} me={me} onLogout={() => signOut(auth)} />
+      <EducateurApp data={data} persist={persist} planning={schedule.planning} persistPlanning={schedule.persistPlanning} role={profile.role} rawProfile={profile} me={me} onLogout={() => signOut(auth)} />
     </div>
   );
 }
