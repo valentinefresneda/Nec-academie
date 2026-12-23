@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdminGeneral() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+          == 'Administrateur général';
+    }
+
+    // Les données historiques de l'application conservent leurs droits actuels.
+    match /necAcademie/data {
+      allow read, write: if isSignedIn();
+    }
+
+    // Le planning est isolé afin d'appliquer un contrôle d'écriture par rôle.
+    match /necAcademie/planning {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdminGeneral();
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdminGeneral();
+    }
+  }
+}

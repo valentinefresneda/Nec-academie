@@ -63,31 +63,13 @@ Comptez environ 20 à 30 minutes la première fois.
 
 ### ⚠️ À propos de la sécurité
 
-Le prototype n'a pas de vrai système de connexion (le champ "mot de passe"
-n'est pas vérifié). En mode test, Firestore est donc accessible par
-quiconque connaît l'adresse de votre projet Firebase. Pour un usage interne
-avec des données simples (prénoms, points), c'est un compromis raisonnable
-pour démarrer — mais **avant d'y mettre des données sensibles ou d'ouvrir
-l'appli publiquement, il faudra ajouter une vraie authentification** (par
-exemple Firebase Authentication) et des règles Firestore restrictives.
-Dites-le-moi quand vous serez prêt·e pour cette étape, je vous guiderai.
-
-Après les 30 jours de mode test, les règles se bloquent automatiquement.
-Pour prolonger l'accès en gardant le même niveau (temporaire) de simplicité,
-allez dans **Firestore Database → Règles** et remplacez le contenu par :
-
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /necAcademie/{document=**} {
-      allow read, write: if true;
-    }
-  }
-}
-```
-
-puis cliquez sur **"Publier"**.
+Cette version utilise Firebase Authentication pour les comptes famille et
+encadrants. **N'utilisez pas de règle publique** telle que
+`allow read, write: if true` : elle permettrait à toute personne connaissant
+le projet Firebase de lire ou modifier ses données. Configurez les règles
+Firestore indiquées à l'étape 4.2 avant d'utiliser l'application avec vos
+comptes réels. Le fichier `firestore.rules` fourni avec cette version est
+la référence pour ces règles.
 
 ---
 
@@ -105,8 +87,9 @@ déployer à chaque modification.
    file"**.
 5. Sur votre ordinateur, ouvrez le dossier `nec-academie` que je vous ai
    fourni, sélectionnez **tout son contenu** (tous les fichiers et dossiers :
-   `src`, `index.html`, `package.json`, `vite.config.js`, `.gitignore`,
-   `.env.example`, `README.md`) et glissez-les dans la zone de dépôt GitHub.
+   `src`, `index.html`, `package.json`, `package-lock.json`, `vite.config.js`,
+   `firestore.rules`, `.gitignore`, `.env.example`, `README.md`) et glissez-les
+   dans la zone de dépôt GitHub.
    *(Ne créez pas de `.env` avec vos vraies clés à cette étape — on ne le
    met jamais sur GitHub, c'est pour cela qu'il est dans `.gitignore`.)*
 6. En bas de page, cliquez sur **"Commit changes"**.
@@ -140,6 +123,90 @@ déployer à chaque modification.
    application, en ligne, accessible depuis n'importe quel appareil.
 
 ---
+
+## Étape 4 — Mettre en place les vrais comptes (authentification)
+
+L'appli utilise maintenant **Firebase Authentication** (e-mail + mot de
+passe). Il n'y a plus d'inscription libre : c'est l'administrateur général
+qui crée un compte pour chaque famille (via "Ajouter un enfant") et pour
+chaque éducateur/administrateur (via "Gestion des accès"). Avant de pouvoir
+utiliser ces écrans, il faut faire 3 réglages une seule fois.
+
+### 4.1 — Activer la connexion par e-mail/mot de passe
+
+1. Firebase Console → menu de gauche → **"Authentication"** → si besoin,
+   cliquez sur **"Get started"**.
+2. Onglet **"Sign-in method"** → cliquez sur **"Email/Password"** →
+   activez le premier interrupteur → **Save**.
+
+### 4.2 — Sécuriser les règles Firestore
+
+Dans **Firestore Database → Règles**, remplacez les règles existantes par le
+contenu du fichier `firestore.rules`, puis cliquez sur **Publier**. Si le
+premier profil administrateur n'existe pas encore, créez-le d'abord en
+suivant l'étape 4.3, sinon la règle qui protège les comptes ne pourra pas
+reconnaître l'administrateur.
+
+Le document `necAcademie/planning` est distinct des données historiques :
+tous les comptes authentifiés peuvent consulter le planning, mais seul le
+rôle **Administrateur général** peut le créer ou le modifier. Les règles
+historiques du document `necAcademie/data` restent permissives pour les
+comptes connectés, comme dans la version précédente. Cela signifie qu'un
+compte famille ou encadrant peut encore techniquement modifier d'autres
+informations historiques du club via les outils du navigateur ; une
+sécurisation plus complète de ces données nécessiterait un chantier séparé.
+
+### 4.3 — Créer le tout premier compte administrateur
+
+Comme personne n'existe encore, ce premier compte se crée à la main,
+directement dans Firebase (les suivants se créeront depuis l'appli) :
+
+1. Firebase Console → **Authentication** → onglet **Users** → **"Add user"**.
+   Entrez votre e-mail et un mot de passe, validez. **Copiez l'identifiant
+   (UID)** affiché pour ce nouvel utilisateur (icône de copie).
+2. Firestore Database → Données → **necAcademie → data**. Ouvrez le champ
+   `staff` (tableau) et ajoutez un élément :
+   ```
+   { "id": "staff-admin1", "prenom": "Votre prénom", "nom": "Votre nom",
+     "email": "votre@email.fr", "role": "Administrateur général" }
+   ```
+3. Toujours dans Firestore, cliquez sur **"Commencer une collection"** (ou
+   "+ collection" à la racine) → nom `users` → ID du document : **collez
+   l'UID copié à l'étape 1** → ajoutez deux champs :
+   - `role` (string) = `Administrateur général`
+   - `staffId` (string) = `staff-admin1` *(doit correspondre à l'id mis à
+     l'étape 2)*
+4. Rechargez l'appli en ligne et connectez-vous avec cet e-mail/mot de
+   passe : vous arrivez dans l'espace éducateur avec accès complet,
+   notamment **Paramètres → Gestion des accès**, pour créer les comptes
+   suivants sans repasser par Firebase.
+
+À partir de là :
+- **Nouveaux éducateurs/administrateurs** → Paramètres → Gestion des accès
+  (dans l'appli).
+- **Nouvelles familles** → Répertoire → "+ Ajouter un enfant" (dans
+  l'appli) — un compte parent est créé automatiquement pour l'e-mail
+  renseigné.
+- Un enfant supplémentaire pour une famille déjà existante n'est pas
+  encore géré depuis l'interface (limite actuelle) — ajoutez son id dans
+  le champ `childIds` du bon document `users/{uid}`, directement dans
+  Firestore.
+
+## Emploi du temps
+
+L'onglet **Planning** est réservé à l'administrateur général dans l'espace
+encadrant. Il permet de gérer les séances hebdomadaires, de modifier une
+séance à une date donnée (heure, lieu, encadrant ou annulation), d'attribuer
+un remplaçant et d'ajouter des événements spéciaux ou compétitions. Les
+familles voient le planning de l'enfant sélectionné ; les encadrants voient
+leur semaine et les remplacements qui leur sont attribués. Firestore met à
+jour les vues ouvertes en temps réel. Cette version n'envoie pas d'alerte
+push, SMS ou e-mail.
+
+Au premier chargement, les horaires existants des groupes sont repris quand
+le jour et les heures peuvent être reconnus dans le champ `horaire`. Vérifiez
+les séances dans l'onglet Planning et corrigez celles qui ont un lieu ou un
+encadrant à préciser.
 
 ## Et ensuite ?
 
