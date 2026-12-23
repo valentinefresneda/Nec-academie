@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 
@@ -243,27 +243,77 @@ function WeekNavigator({ offset, setOffset, colors }) {
   </div>;
 }
 
+function minutesOf(time) {
+  const match = String(time || "").match(/^(\d{1,2}):(\d{2})$/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+function clockLabel(minutes) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+function TimetableEvent({ item, data, colors }) {
+  const border = item.cancelled ? colors.red : item.type === "special" ? colors.gold : item.isReplacement ? colors.green : colors.border;
+  return <div style={{ borderLeft: `3px solid ${border}`, borderRadius: 7, background: item.cancelled ? `${colors.red}18` : colors.panelLight, padding: "6px 7px", marginBottom: 4, minHeight: 48, overflowWrap: "anywhere" }}>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 4, alignItems: "flex-start" }}>
+      <div style={{ color: colors.text, fontWeight: 700, fontSize: 11.5, lineHeight: 1.25 }}>{item.title}</div>
+      {item.cancelled && <span style={{ color: colors.red, fontWeight: 800, fontSize: 9 }}>ANNULÉ</span>}
+      {item.isReplacement && <span style={{ color: colors.green, fontWeight: 800, fontSize: 9 }}>REMPL.</span>}
+      {item.type === "special" && <span style={{ color: colors.gold, fontWeight: 800, fontSize: 9 }}>ÉVÉN.</span>}
+      {item.changeKind === "modify" && !item.cancelled && <span style={{ color: colors.gold, fontWeight: 800, fontSize: 9 }}>MODIFIÉ</span>}
+    </div>
+    <div style={{ color: item.cancelled ? colors.red : colors.gold, fontWeight: 700, fontSize: 10.5, marginTop: 4 }}>{item.start ? `${item.start}${item.end ? `–${item.end}` : ""}` : "Toute la journée"}</div>
+    {item.location && <div style={{ color: colors.textDim, fontSize: 10, marginTop: 3 }}>Lieu : {item.location}</div>}
+    {!item.cancelled && item.staffId && <div style={{ color: colors.textDim, fontSize: 10, marginTop: 2 }}>{personName(data, item.staffId)}</div>}
+    {item.note && <div style={{ color: colors.textDim, fontSize: 10, marginTop: 3 }}>{item.note}</div>}
+  </div>;
+}
+function WeeklyScheduleGrid({ items, data, colors, weekStart }) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const timed = items.flatMap((item) => {
+    const start = minutesOf(item.start);
+    const end = minutesOf(item.end);
+    return start === null ? [] : [start, end ?? start + 30];
+  });
+  let first = timed.length ? Math.max(6 * 60, Math.floor(Math.min(...timed) / 30) * 30 - 30) : 8 * 60;
+  let last = timed.length ? Math.min(23 * 60, Math.ceil(Math.max(...timed) / 30) * 30 + 30) : 10 * 60;
+  if (last <= first) last = first + 60;
+  const slots = [];
+  for (let t = first; t < last; t += 30) slots.push(t);
+  const cellFor = (date, slot) => items.filter((item) => {
+    if (item.date !== date) return false;
+    const start = minutesOf(item.start);
+    return start === null ? slot === first : Math.max(first, Math.floor(start / 30) * 30) === slot;
+  });
+  return <div style={{ overflowX: "auto", border: `1px solid ${colors.border}`, borderRadius: 12, background: colors.bgDeep }}>
+    <div style={{ display: "grid", gridTemplateColumns: "64px repeat(7, minmax(132px, 1fr))", gridTemplateRows: `42px repeat(${slots.length}, minmax(68px, auto))`, minWidth: 1040 }}>
+      <div style={{ gridColumn: 1, gridRow: 1, padding: 8, color: colors.textDim, fontSize: 10, fontWeight: 700, borderBottom: `1px solid ${colors.border}`, textAlign: "center" }}>HEURE</div>
+      {days.map((date, index) => <div key={`h-${index}`} style={{ gridColumn: index + 2, gridRow: 1, padding: 7, textAlign: "center", borderLeft: `1px solid ${colors.border}`, borderBottom: `1px solid ${colors.border}`, color: colors.text, fontSize: 11.5, fontWeight: 700, background: colors.panel }}>
+        {dateLabel(localISO(date), { weekday: "short", day: "numeric", month: "short" })}
+      </div>)}
+      {slots.map((slot, row) => <React.Fragment key={`row-${slot}`}>
+        <div style={{ gridColumn: 1, gridRow: row + 2, padding: "5px 4px", borderBottom: `1px solid ${colors.border}`, color: slot % 60 === 0 ? colors.textDim : `${colors.textDim}99`, fontSize: 10, textAlign: "center", background: colors.bgDeep }}>
+          {clockLabel(slot)}
+        </div>
+        {days.map((date, dayIndex) => {
+          const dateKey = localISO(date);
+          const cellItems = cellFor(dateKey, slot);
+          return <div key={`${dateKey}-${slot}`} style={{ gridColumn: dayIndex + 2, gridRow: row + 2, padding: 3, verticalAlign: "top", borderLeft: `1px solid ${colors.border}`, borderBottom: `1px solid ${colors.border}`, background: row % 2 ? `${colors.panel}88` : `${colors.panelLight}55` }}>
+            {cellItems.map((item) => <TimetableEvent key={item.id} item={item} data={data} colors={colors} />)}
+          </div>;
+        })}
+      </React.Fragment>)}
+    </div>
+  </div>;
+}
+
 export function PlanningFamille({ data, planning, group, colors }) {
   const [offset, setOffset] = useState(0);
-  const start = useMemo(() => addDays(new Date(), offset * 7), [offset]);
-  const end = addDays(start, 27);
+  const { start, end } = weekBounds(offset);
   const items = group ? occurrencesForRange(planning, data, [group.id], start, end) : [];
-  const dates = [...new Set(items.map((x) => x.date))];
-  return <div style={{ display: "grid", gap: 12, maxWidth: 760 }}>
-    <div style={{ color: colors.textDim, fontSize: 13 }}>Planning de {group?.name || "votre groupe"}. Les modifications sont mises à jour dans l’application.</div>
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <div style={{ color: colors.gold, fontWeight: 700, fontSize: 13 }}>Les 4 prochaines semaines</div>
-      <div style={{ display: "flex", gap: 7 }}>
-        {offset !== 0 && <Action colors={colors} variant="ghost" onClick={() => setOffset(0)}>Aujourd’hui</Action>}
-        <Action colors={colors} variant="ghost" onClick={() => setOffset((n) => n - 1)}>← Reculer</Action>
-        <Action colors={colors} variant="ghost" onClick={() => setOffset((n) => n + 1)}>Avancer →</Action>
-      </div>
-    </div>
-    {dates.length === 0 && <Card colors={colors}><div style={{ color: colors.textDim, fontSize: 13 }}>Aucune séance n’est renseignée pour ce groupe. Consultez l’administrateur du club.</div></Card>}
-    {dates.map((date) => <div key={date} style={{ display: "grid", gap: 8 }}>
-      <div style={{ color: colors.text, fontSize: 13, fontWeight: 700, marginTop: 5 }}>{dateLabel(date)}</div>
-      {items.filter((x) => x.date === date).map((item) => <SummaryCard key={item.id} item={item} data={data} colors={colors} />)}
-    </div>)}
+  return <div style={{ display: "grid", gap: 12, maxWidth: 1100 }}>
+    <div style={{ color: colors.textDim, fontSize: 13 }}>Emploi du temps de {group?.name || "votre groupe"}. Les changements de séance se mettent à jour ici en temps réel.</div>
+    <WeekNavigator offset={offset} setOffset={setOffset} colors={colors} />
+    {items.length === 0 && <Card colors={colors}><div style={{ color: colors.textDim, fontSize: 13 }}>Aucune séance n’est renseignée pour cette semaine. Consultez l’administrateur du club.</div></Card>}
+    <WeeklyScheduleGrid items={items} data={data} colors={colors} weekStart={start} />
   </div>;
 }
 
@@ -277,8 +327,7 @@ export function PlanningEduc({ data, planning, staffMember, allowedGroupIds = []
     x.staffId === staffMember?.id || (!x.isReplacement && allowed.has(x.groupId))
   );
   const replacements = items.filter((x) => x.isReplacement).length;
-  const days = [...new Set(items.map((x) => x.date))];
-  return <div style={{ display: "grid", gap: 12, maxWidth: 850 }}>
+  return <div style={{ display: "grid", gap: 12, maxWidth: 1100 }}>
     <Card colors={colors}>
       <div style={{ color: colors.text, fontWeight: 700 }}>Ma semaine · {staffMember ? `${staffMember.prenom} ${staffMember.nom}` : "Encadrant"}</div>
       <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 10, color: colors.textDim, fontSize: 12.5 }}>
@@ -288,10 +337,7 @@ export function PlanningEduc({ data, planning, staffMember, allowedGroupIds = []
     </Card>
     <WeekNavigator offset={offset} setOffset={setOffset} colors={colors} />
     {items.length === 0 && <Card colors={colors}><div style={{ color: colors.textDim, fontSize: 13 }}>Rien n’est prévu pour vous cette semaine.</div></Card>}
-    {days.map((date) => <div key={date} style={{ display: "grid", gap: 8 }}>
-      <div style={{ color: colors.text, fontSize: 13, fontWeight: 700 }}>{dateLabel(date)}</div>
-      {items.filter((x) => x.date === date).map((item) => <SummaryCard key={item.id} item={item} data={data} colors={colors} showGroup />)}
-    </div>)}
+    <WeeklyScheduleGrid items={items} data={data} colors={colors} weekStart={start} />
   </div>;
 }
 
@@ -306,6 +352,7 @@ export function GestionPlanning({ data, planning, persistPlanning, colors }) {
   const [eventForm, setEventForm] = useState({ date: localISO(new Date()), title: "", start: "", end: "", location: "", groupId: "", staffId: "", note: "" });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [gridWeekOffset, setGridWeekOffset] = useState(0);
   const sessions = planning.sessions || [];
   const changes = planning.changes || [];
   const specialEvents = planning.specialEvents || [];
@@ -315,6 +362,8 @@ export function GestionPlanning({ data, planning, persistPlanning, colors }) {
   });
   const groupOptions = selectOptions(data.groups || [], "id", "name", "Choisir un groupe");
   const selectedSession = sessions.find((s) => s.id === changeForm.sessionId);
+  const gridBounds = weekBounds(gridWeekOffset);
+  const gridItems = occurrencesForRange(planning, data, null, gridBounds.start, gridBounds.end);
   useEffect(() => { if (!changeForm.sessionId && sessions.length) setChangeForm((p) => ({ ...p, sessionId: sessions[0].id })); }, [sessions.length, changeForm.sessionId]);
   const sessionLabel = (session) => `${groupName(data, session.groupId)} · ${dayName(Number(session.weekday))} · ${session.start}–${session.end}`;
   const runSave = async (next) => {
@@ -361,6 +410,12 @@ export function GestionPlanning({ data, planning, persistPlanning, colors }) {
       <div style={{ color: colors.text, fontWeight: 700, fontSize: 16 }}>Gestion du planning</div>
       <div style={{ color: colors.textDim, fontSize: 12.5, marginTop: 5, lineHeight: 1.5 }}>Créez les séances hebdomadaires, puis ajoutez des changements ponctuels (horaire, lieu, encadrant ou annulation) et des compétitions/événements spéciaux. L’administrateur général est le seul à pouvoir enregistrer ces changements.</div>
       {message && <Notice colors={colors} tone={message.startsWith("Enregistrement impossible") ? "error" : "success"}>{message}</Notice>}
+    </Card>
+
+    <Card colors={colors}>
+      <div style={{ color: colors.text, fontWeight: 700, marginBottom: 10 }}>Vue hebdomadaire complète</div>
+      <WeekNavigator offset={gridWeekOffset} setOffset={setGridWeekOffset} colors={colors} />
+      <WeeklyScheduleGrid items={gridItems} data={data} colors={colors} weekStart={gridBounds.start} />
     </Card>
 
     <Card colors={colors}>
